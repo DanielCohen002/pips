@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.10.5"
+VERSION = "1.11.0"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -73,6 +73,7 @@ MIC = ["Mute / unmute mic", "Mic volume up", "Mic volume down"]
 CLICKS = ["Middle click", "Double click"]
 POWER = ["Sleep", "Hibernate"]
 DISABLE = "Disable this button"
+TOGGLE = "Turn Pips on / off"  # the one action that keeps working while Pips is off
 CUSTOM = "Custom key combo"
 OPEN_APP = "Open application..."
 
@@ -90,7 +91,7 @@ def pip_color(action):
     return T["acc"]
 
 
-ACTIONS = [NONE] + list(VK) + MIC + list(COMBO) + CLICKS + POWER + [CUSTOM, OPEN_APP, DISABLE]
+ACTIONS = [NONE] + list(VK) + MIC + list(COMBO) + CLICKS + POWER + [CUSTOM, OPEN_APP, TOGGLE, DISABLE]
 MODS = {"ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, "windows": 0x5B, "super": 0x5B}
 NAMED = {"enter": 0x0D, "return": 0x0D, "esc": 0x1B, "escape": 0x1B, "tab": 0x09, "space": 0x20, "delete": 0x2E,
          "del": 0x2E, "backspace": 0x08, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22, "insert": 0x2D,
@@ -405,6 +406,8 @@ class InputThread(threading.Thread):
         self.held = set()
         self.down = set()  # keys currently held, for trigger combos
         self.combo_map = {}  # frozenset of key codes -> action
+        self.enabled = True  # off: only buttons set to TOGGLE stay live, everything else passes through untouched
+        self.on_state = lambda: None  # called (from this thread) when on/off changes
         self.flashes = queue.Queue()  # (group, name) of every input that fired, for the window to flash
         self._proc = HOOKPROC(self._mouse_proc)  # keep a reference so it isn't garbage collected
         self._kproc = HOOKPROC(self._key_proc)
@@ -485,10 +488,11 @@ class InputThread(threading.Thread):
                 for hid in active:
                     user32.UnregisterHotKey(None, hid)
                 active, failed, self.key_map, self.combo_map = {}, [], {}, {}
+                live = lambda a: self.enabled or a == TOGGLE  # noqa: E731
                 for i, row in enumerate(self.cfg["keys"]):
                     vk = key_vk(row["key"])
                     ident = key_id(row["key"])
-                    if row["action"] == NONE or ident is None:
+                    if row["action"] == NONE or ident is None or not live(row["action"]):
                         continue
                     if isinstance(ident, frozenset):
                         if khook:
@@ -502,9 +506,9 @@ class InputThread(threading.Thread):
                         self.key_map[vk] = row["action"]
                     else:
                         failed.append(row["key"])
-                self.mouse_map = {MOUSE[n]: a for n, a in self.cfg["mouse"].items() if a != NONE}
+                self.mouse_map = {MOUSE[n]: a for n, a in self.cfg["mouse"].items() if a != NONE and live(a)}
                 self.result = ("In use by another program: " + ", ".join(failed)) if failed else "Applied."
-                self.pad_map = {PAD[n]: a for n, a in self.cfg.get("controller", {}).items() if n in PAD and a != NONE}
+                self.pad_map = {PAD[n]: a for n, a in self.cfg.get("controller", {}).items() if n in PAD and a != NONE and live(a)}
                 if not hook and self.mouse_map:
                     self.result = "Could not hook the mouse."
             elif msg.message in (WM_HOTKEY, WM_RUN):
@@ -512,13 +516,20 @@ class InputThread(threading.Thread):
                     self.flashes.put(("key", key_id(self.cfg["keys"][msg.wParam - 1]["key"])))
                 action = active.get(msg.wParam) if msg.message == WM_HOTKEY else (self.pending.pop(0) if self.pending else None)
                 try:
-                    if action:
+                    if action == TOGGLE:
+                        self.set_enabled(not self.enabled)
+                    elif action:
                         do_action(action)
                 except Exception as e:  # noqa: BLE001
                     self.result = f"Action failed: {e}"
         for h in (hook, khook):
             if h:
                 user32.UnhookWindowsHookEx(h)
+
+    def set_enabled(self, on):
+        self.enabled = on
+        user32.PostThreadMessageW(self.tid, WM_APP, 0, 0)  # re-register: only the on/off button when off
+        self.on_state()
 
     def set_cfg(self, cfg):
         self.ready.wait()
@@ -949,6 +960,7 @@ class App(tk.Tk):
         ttk.Label(outer, text=f"Version {VERSION}", style="Dim.TLabel").grid(row=5, column=0, sticky="w", pady=(6, 0))
         self.protocol("WM_DELETE_WINDOW", self.hide)  # hide to the tray; remaps keep working
         self.tray_events = queue.Queue()
+        self.hk.on_state = lambda: self.tray_events.put("state")
         self.start_tray(base)
         self.after(150, self.poll_tray)
         self.after(40, self.poll_flash)
@@ -1049,15 +1061,39 @@ class App(tk.Tk):
         try:
             import pystray
             from PIL import Image
+            self._logo = Image.open(os.path.join(base, "assets", "logo.png")).convert("RGBA")
+            from PIL import ImageDraw
+            off = self._logo.copy()  # off: the same logo with a red slash through it
+            w, h = off.size
+            draw = ImageDraw.Draw(off)
+            line = (w * 0.14, h * 0.14, w * 0.86, h * 0.86)
+            draw.line((line[0], line[3], line[2], line[1]), fill=(255, 255, 255, 255), width=int(w * 0.2))  # light edge so it shows on any taskbar
+            draw.line((line[0], line[3], line[2], line[1]), fill=(240, 84, 96, 255), width=int(w * 0.12))
+            self._logo_off = off
             menu = pystray.Menu(
                 pystray.MenuItem("Show Pips", lambda: self.tray_events.put("show"), default=True),
+                pystray.MenuItem(lambda item: "Turn on" if not self.hk.enabled else "Turn off", lambda: self.tray_events.put("toggle")),
                 pystray.MenuItem("Quit", lambda: self.tray_events.put("quit")),
             )
-            self.tray = pystray.Icon(APP, Image.open(os.path.join(base, "assets", "logo.png")), "Pips", menu)
+            self.tray = pystray.Icon(APP, self._logo, "Pips", menu)
             self.tray.run_detached()
         except Exception:  # noqa: BLE001  (no tray available: closing just minimizes)
             self.tray = None
             self.protocol("WM_DELETE_WINDOW", self.iconify)
+
+    def show_state(self):
+        """Tray icon, tray tooltip and window icon follow the on/off state."""
+        on = self.hk.enabled
+        if getattr(self, "tray", None):
+            self.tray.icon = self._logo if on else self._logo_off
+            self.tray.title = "Pips" if on else "Pips (off)"
+            self.tray.update_menu()
+        try:
+            from PIL import ImageTk
+            self._win_icon = ImageTk.PhotoImage(self._logo if on else self._logo_off)
+            self.iconphoto(True, self._win_icon)
+        except Exception:  # noqa: BLE001
+            pass
 
     def hide(self):
         if self.confirm_unapplied():
@@ -1118,6 +1154,10 @@ class App(tk.Tk):
                     self.deiconify()
                     self.lift()
                     self.focus_force()
+                elif event == "toggle":
+                    self.hk.set_enabled(not self.hk.enabled)
+                elif event == "state":
+                    self.show_state()
                 elif event == "quit":
                     self.quit_app()
                     return
