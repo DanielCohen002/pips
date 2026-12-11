@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -96,11 +96,14 @@ MODS = {"ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B, 
 NAMED = {"enter": 0x0D, "return": 0x0D, "esc": 0x1B, "escape": 0x1B, "tab": 0x09, "space": 0x20, "delete": 0x2E,
          "del": 0x2E, "backspace": 0x08, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22, "insert": 0x2D,
          "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "numlock": 0x90}
+NAMED.update({"grave": 0xC0, "minus": 0xBD, "equals": 0xBB, "lbracket": 0xDB, "rbracket": 0xDD, "backslash": 0xDC,
+              "semicolon": 0xBA, "quote": 0xDE, "comma": 0xBC, "period": 0xBE, "slash": 0xBF,
+              "lalt": 0xA4, "ralt": 0xA5})  # punctuation keys (grave = the ` / ~ key); lalt/ralt = Alt pressed on its own
 NAMED.update({f"num{i}": 0x60 + i for i in range(10)})  # numpad digits (NumLock on)
 NAMED.update({"nummul": 0x6A, "numadd": 0x6B, "numsub": 0x6D, "numdot": 0x6E, "numdiv": 0x6F})  # numpad * + - . /
 HELP = ("Custom key combo: click the box, then press the keys you want, one or several together (like Ctrl+Shift+T, Alt+Left or F5+F6).\n"
         "It records modifiers (ctrl, alt, shift, win) plus a letter, number, F1-F24, numpad keys (num0-num9, numadd...), enter, esc, tab, space,\n"
-        "delete, backspace, home, end, page up/down or an arrow key.")
+        "delete, backspace, home, end, page up/down, an arrow key, the ` / ~ key and other punctuation keys, or Alt on its own.")
 
 
 def parse_combo(text):
@@ -694,10 +697,19 @@ class Dot(tk.Canvas):
 def record_combo(owner, e):
     """Entry KeyPress handler: records the keys held together (plus ctrl/alt/shift/win) into the entry. Returns 'break'."""
     if e.keycode in (16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165):
-        return "break"  # a lone modifier: wait for the real key
+        if e.keycode == 18 and not owner.held and not e.state & 0x5:  # Alt on its own: record it, a real key pressed next replaces it
+            owner.chord, owner.lone = ["ralt" if e.keysym == "Alt_R" else "lalt"], True
+            owner.held.add(e.keycode)
+            owner.entry.delete(0, "end")
+            owner.entry.insert(0, owner.chord[0])
+            owner.entry.select_range(0, "end")
+            owner.on_change()
+        return "break"  # any other lone modifier: wait for the real key
     name = record_name(e.keycode)
     if name is None:
         return "break"
+    if getattr(owner, "lone", False):  # the Alt was the start of a combo like Alt+Left
+        owner.chord, owner.lone = [], False
     mods = [m for m, bit in (("ctrl", 0x4), ("alt", 0x20000), ("shift", 0x1)) if e.state & bit]
     if user32.GetAsyncKeyState(0x5B) & 0x8000 or user32.GetAsyncKeyState(0x5C) & 0x8000:
         mods.append("win")
