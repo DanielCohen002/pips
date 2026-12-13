@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.11.1"
+VERSION = "1.11.2"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -583,6 +583,25 @@ def set_autostart(on):
                 pass
 
 
+def _quiet(fn):
+    try:
+        fn()
+    except Exception:
+        pass
+
+
+def ensure_start_menu_shortcut():
+    """Keep a Start menu shortcut pointing at the running exe, so Pips shows up in Start search and All apps."""
+    if not getattr(sys, "frozen", False):
+        return
+    lnk = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", APP + ".lnk")
+    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:PIPS_LNK);"
+          "$s.TargetPath=$env:PIPS_EXE;$s.WorkingDirectory=Split-Path $env:PIPS_EXE;$s.IconLocation=$env:PIPS_EXE;$s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                   env={**os.environ, "PIPS_LNK": lnk, "PIPS_EXE": sys.executable},
+                   creationflags=0x08000000, timeout=30)  # CREATE_NO_WINDOW
+
+
 def autostart_enabled():
     import winreg
     try:
@@ -960,6 +979,7 @@ class App(tk.Tk):
             set_autostart(self.auto.get())  # keep the Run entry in sync with the saved choice and the exe's location
         except OSError:
             pass
+        threading.Thread(target=lambda: _quiet(ensure_start_menu_shortcut), daemon=True).start()
         ttk.Checkbutton(outer, text="Start with Windows", variable=self.auto, command=self.toggle_autostart).grid(row=2, column=0, sticky="w", pady=(8, 0))
         bar = ttk.Frame(outer)
         bar.grid(row=3, column=0, pady=(10, 0), sticky="w")
