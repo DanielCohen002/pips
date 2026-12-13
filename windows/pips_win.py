@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.11.3"
+VERSION = "1.11.4"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -933,7 +933,7 @@ class App(tk.Tk):
             key = KeySlot(frm, row["key"], self.changed)
             act = ActionPicker(frm, row["action"], self.changed)
             key.grid(row=i, column=0, pady=4, sticky="w")
-            act.grid(row=i, column=1, pady=4, padx=12)
+            act.grid(row=i, column=1, pady=4, padx=12, sticky="w")
             lbl = Dot(frm)
             lbl.grid(row=i, column=2, padx=(0, 4))
             self.key_dots.append(lbl)
@@ -943,7 +943,7 @@ class App(tk.Tk):
         for i, name in enumerate(MOUSE):
             ttk.Label(mse, text=name).grid(row=i, column=0, sticky="w")
             act = ActionPicker(mse, cfg["mouse"][name], self.changed)
-            act.grid(row=i, column=1, pady=4, padx=12)
+            act.grid(row=i, column=1, pady=4, padx=12, sticky="w")
             dot(mse, "mouse", name, i)
             self.mouse_rows[name] = act
         ttk.Label(mse, text=HELP, style="Dim.TLabel", justify="left").grid(row=len(MOUSE), column=0, columnspan=3, sticky="w", pady=(8, 0))
@@ -965,7 +965,7 @@ class App(tk.Tk):
         for i, name in enumerate(PAD):
             ttk.Label(pad, text=name, font=("Segoe UI", 9, "bold" if i == 0 else "normal")).grid(row=i + 2, column=0, sticky="w")
             act = ActionPicker(pad, cfg["controller"][name], self.changed, PAD_ACTIONS)
-            act.grid(row=i + 2, column=1, pady=3, padx=12)
+            act.grid(row=i + 2, column=1, pady=3, padx=12, sticky="w")
             dot(pad, "pad", name, i + 2)
             self.pad_rows[name] = act
         self.update_idletasks()
