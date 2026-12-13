@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.11.2"
+VERSION = "1.11.3"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -1272,6 +1272,8 @@ class App(tk.Tk):
         threading.Thread(target=work, daemon=True).start()
 
     def reset(self):
+        if not messagebox.askyesno("Pips", "Reset all keys, mouse buttons and controller buttons to the defaults?", icon="warning", parent=self):
+            return
         for (k, a), d in zip(self.key_rows, DEFAULTS["keys"]):
             k.set(d["key"])
             a.set(d["action"])
