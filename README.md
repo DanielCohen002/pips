@@ -53,6 +53,7 @@ Settings are saved to `~/.config/key-shortcuts/config.json`.
 - Mouse buttons are remapped with a low-level mouse hook; the original button press is blocked
 - **Controller tab:** remap Xbox / XInput controller buttons, including Home (the Xbox button), to any action. Presses are added on top of what the button already does, so turn off Game Bar's controller shortcut in Windows settings if you remap Home. Optionally opens an app of your choice (Playnite fullscreen by default) when a controller connects
 - Pips adds itself to the Start menu on launch (a shortcut to the exe), so you can search for it or pin it
+- **Pause during games** (off by default, tick **Pause while a game runs** to use it): other programs can turn Pips off and back on by setting the named events `Local\PipsPause` and `Local\PipsResume` (for example from Playnite's "after game started" and "after game exits" scripts). Resume only turns Pips on again if the pause is what turned it off
 - **Start with Windows** checkbox launches the whole app minimized at login (keyboard and mouse remaps)
 - **Download:** get `Pips.exe` from the [latest release](../../releases/latest). It's a single file with everything built in, so there's nothing to install. Windows may show a SmartScreen warning because the app is unsigned (More info, then Run anyway)
 - The exe is built by the **Build Windows exe** GitHub Action

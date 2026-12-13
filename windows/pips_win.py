@@ -33,7 +33,7 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 APP = "Pips"
-VERSION = "1.11.4"
+VERSION = "1.12.0"
 REPO = "DanielCohen002/pips"
 APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
 CONFIG = os.path.join(APPDATA, APP, "config.json")
@@ -186,6 +186,7 @@ DEFAULTS = {
     "connect_open": True,
     "connect_app": PLAYNITE if os.path.exists(PLAYNITE) else "",
     "autostart": True,
+    "pause_in_games": False,
     "theme": DEFAULT_THEME,
 }
 
@@ -210,6 +211,8 @@ def load():
                 cfg["connect_app"] = data["connect_app"]
             if isinstance(data.get("autostart"), bool):
                 cfg["autostart"] = data["autostart"]
+            if isinstance(data.get("pause_in_games"), bool):
+                cfg["pause_in_games"] = data["pause_in_games"]
             if data.get("theme") in THEMES:
                 cfg["theme"] = data["theme"]
     except (OSError, ValueError):
@@ -630,6 +633,27 @@ def single_instance():
     return False
 
 
+def watch_game_events(put):
+    """Let other programs pause and resume Pips: setting the named event Local\\PipsPause turns it off,
+    Local\\PipsResume turns it back on (only if that pause was what turned it off). Playnite scripts use this."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateEventW.restype = ctypes.c_void_p
+    k32.WaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD]
+    handles = (ctypes.c_void_p * 2)(k32.CreateEventW(None, False, False, "Local\\PipsPause"),
+                                    k32.CreateEventW(None, False, False, "Local\\PipsResume"))
+    if not all(handles):
+        return
+
+    def loop():
+        while True:
+            r = k32.WaitForMultipleObjects(2, handles, False, 0xFFFFFFFF)
+            if r in (0, 1):
+                put(("pause", "resume")[r])
+            else:
+                return
+    threading.Thread(target=loop, daemon=True).start()
+
+
 _typed = {"text": "", "at": 0.0}
 
 
@@ -980,7 +1004,11 @@ class App(tk.Tk):
         except OSError:
             pass
         threading.Thread(target=lambda: _quiet(ensure_start_menu_shortcut), daemon=True).start()
-        ttk.Checkbutton(outer, text="Start with Windows", variable=self.auto, command=self.toggle_autostart).grid(row=2, column=0, sticky="w", pady=(8, 0))
+        opts = ttk.Frame(outer)
+        opts.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(opts, text="Start with Windows", variable=self.auto, command=self.toggle_autostart).pack(side="left")
+        self.pause_games = tk.BooleanVar(value=cfg["pause_in_games"])
+        ttk.Checkbutton(opts, text="Pause while a game runs (Playnite)", variable=self.pause_games, command=self.apply).pack(side="left", padx=(16, 0))
         bar = ttk.Frame(outer)
         bar.grid(row=3, column=0, pady=(10, 0), sticky="w")
         ttk.Button(bar, text="Apply", style="Accent.TButton", command=self.apply).pack(side="left")
@@ -993,6 +1021,8 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.hide)  # hide to the tray; remaps keep working
         self.tray_events = queue.Queue()
         self.hk.on_state = lambda: self.tray_events.put("state")
+        self.auto_paused = False  # True while a game (via the Pause/Resume events) is what switched Pips off
+        watch_game_events(self.tray_events.put)
         self.start_tray(base)
         self.after(150, self.poll_tray)
         self.after(40, self.poll_flash)
@@ -1187,7 +1217,16 @@ class App(tk.Tk):
                     self.lift()
                     self.focus_force()
                 elif event == "toggle":
+                    self.auto_paused = False  # a manual choice wins over a game's pause
                     self.hk.set_enabled(not self.hk.enabled)
+                elif event == "pause":
+                    if self.pause_games.get() and self.hk.enabled:  # already off by hand: leave it alone, and don't turn it on later
+                        self.auto_paused = True
+                        self.hk.set_enabled(False)
+                elif event == "resume":
+                    if self.auto_paused:
+                        self.auto_paused = False
+                        self.hk.set_enabled(True)
                 elif event == "state":
                     self.show_state()
                 elif event == "quit":
@@ -1205,6 +1244,7 @@ class App(tk.Tk):
             "connect_open": self.connect_open.get(),
             "connect_app": self.connect_app.get().strip().strip('"'),
             "autostart": self.auto.get(),
+            "pause_in_games": self.pause_games.get(),
             "theme": self.theme_name,
         }
 
